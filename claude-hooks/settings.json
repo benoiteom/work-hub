@@ -1,0 +1,27 @@
+{
+  "//": "Place at ~/.claude/settings.json (global) OR .claude/settings.json in the repo.",
+  "//_notes": "Requires: brew install terminal-notifier. Hook event names occasionally change across Claude Code versions — verify against `claude` docs / `/hooks` if a banner doesn't fire.",
+
+  "hooks": {
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "terminal-notifier -title \"CC needs you: $(basename \"$PWD\")\" -subtitle \"$(tmux display-message -p '#S' 2>/dev/null)\" -message \"waiting for your input\" -sound Ping -group \"cc-$(basename \"$PWD\")\""
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "terminal-notifier -title \"CC done: $(basename \"$PWD\")\" -subtitle \"$(tmux display-message -p '#S' 2>/dev/null)\" -message \"turn complete\" -sound Glass -group \"cc-$(basename \"$PWD\")\""
+          }
+        ]
+      }
+    ]
+  }
+}

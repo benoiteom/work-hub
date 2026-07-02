@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+#
+# scratch-done NAME
+#
+#   Tear down a scratch session. Kills the tmux session, and if the
+#   scratch created a worktree (scratch/NAME branch), removes it too.
+#   Does NOT touch anything if the scratch ran directly in the main repo.
+#
+set -euo pipefail
+
+REPO_ROOT="${TASK_REPO_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || true)}"
+WORKTREE_DIR="${TASK_WORKTREE_DIR:-$HOME/code/worktrees}"
+
+name="${1:?usage: scratch-done NAME}"
+name=$(echo "$name" | tr ' ' '-' | tr -cd '[:alnum:]-_')
+sess="scratch-$name"
+
+if tmux has-session -t "$sess" 2>/dev/null; then
+  tmux kill-session -t "$sess"
+  echo "Killed session $sess."
+fi
+
+# a scratch worktree lives at $WORKTREE_DIR/<repo>/scratch-<name>; the repo it
+# was made from isn't known here, so search all namespaces for a match.
+found=""
+if [ -d "$WORKTREE_DIR" ]; then
+  found=$(find "$WORKTREE_DIR" -maxdepth 2 -type d -name "scratch-$name" 2>/dev/null | head -1)
+fi
+
+if [ -n "$found" ]; then
+  # the owning repo is the parent-of-parent's basename → resolve its main repo
+  # by reading the worktree's gitdir pointer, which points back into the repo.
+  owner=$(git -C "$found" rev-parse --path-format=absolute --git-common-dir 2>/dev/null | sed 's#/\.git$##')
+  owner="${owner:-$REPO_ROOT}"
+  if [ -n "$owner" ]; then
+    git -C "$owner" worktree remove "$found" --force
+    git -C "$owner" branch -D "scratch/$name" 2>/dev/null || true
+    echo "Removed scratch worktree $found + branch scratch/$name."
+  else
+    echo "scratch-done: found $found but couldn't resolve its repo; remove manually." >&2
+  fi
+else
+  echo "No scratch worktree for '$name' (ran in-repo, or already removed)."
+fi
+
+echo "✓ scratch $name torn down."

@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+#
+# scratch NAME [--wt] [--dir NAME|PATH] [--dry-run] [description...]
+#
+#   Spawn a ticketless tmux session for side projects / investigations.
+#   Same 4-pane layout and CC-in-auto-mode as task-start, but:
+#     - no Jira fetch (description passed to CC's launch prompt only)
+#     - name-derived, not number-derived
+#     - port from a reserved band (3900-3999) so it never collides with
+#       ticket ports (3000-3899)
+#     - worktree is OPTIONAL: pass --wt to make one, otherwise it just
+#       runs in a directory you name (or the current repo).
+#
+#   --dir takes a repo/dir NAME (looked up under TASK_CODE_DIRS, like
+#   task-start's --repo) or a PATH. --dry-run prints the plan and creates nothing.
+#
+#   Examples:
+#     scratch salesbot-perf-dig "profile slow first paint; suspect Segment batching"
+#     scratch dlq-triage-poc --wt "prototype the Haiku classifier"
+#     scratch quick-look --dir embed-quote-widget      # a repo NAME
+#     scratch quick-look --dir ~/code/some-other-repo --dry-run
+#
+set -euo pipefail
+
+# ---- config -----------------------------------------------------------------
+# soft auto-detect: scratch may run outside any repo (--dir), so don't hard-fail
+REPO_ROOT="${TASK_REPO_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || true)}"
+WORKTREE_DIR="${TASK_WORKTREE_DIR:-$HOME/code/worktrees}"
+BASE_BRANCH="${TASK_BASE_BRANCH:-origin/main}"
+DEV_CMD="${TASK_DEV_CMD:-npm run start}"
+# --dir may name a repo/dir instead of a full path; these dirs are searched
+# (direct children only) to resolve a bare name. Override with TASK_CODE_DIRS.
+TASK_CODE_DIRS="${TASK_CODE_DIRS:-$HOME/Desktop/cup $HOME/code $HOME/src $HOME}"
+# -----------------------------------------------------------------------------
+
+make_wt=false
+dir_override=""
+dry_run=0
+args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --wt)      make_wt=true; shift ;;
+    --dir)     shift; [ $# -gt 0 ] || { echo "scratch: --dir needs a value (a dir name or path)" >&2; exit 1; }
+               dir_override="$1"; shift ;;
+    --dir=*)   dir_override="${1#--dir=}"; shift ;;
+    --dry-run) dry_run=1; shift ;;
+    *)         args+=("$1"); shift ;;
+  esac
+done
+set -- ${args[@]+"${args[@]}"}
+
+name="${1:?usage: scratch NAME [--wt] [--dir NAME|PATH] [--dry-run] [description...]}"
+shift || true
+desc="$*"
+
+# sanitize name for tmux/branch use
+name=$(echo "$name" | tr ' ' '-' | tr -cd '[:alnum:]-_')
+sess="scratch-$name"
+
+# deterministic port in the reserved scratch band 3900-3999
+num=$(echo "$name" | cksum | cut -d' ' -f1)
+port=$((3900 + num % 100))
+
+# ---- already running? --------------------------------------------------------
+if tmux has-session -t "$sess" 2>/dev/null; then
+  echo "Session $sess already exists — switching to it."
+  if [ -n "${TMUX:-}" ]; then tmux switch-client -t "$sess"; else tmux attach -t "$sess"; fi
+  exit 0
+fi
+
+# ---- decide working directory -----------------------------------------------
+# --dir accepts a path OR a bare name resolved under TASK_CODE_DIRS (same lookup
+# as task-start's --repo), so `--dir embed-quote-widget` finds the repo folder.
+resolve_dir() {          # $1 = path or name; prints an absolute directory
+  local q="$1" d
+  if [ -d "$q" ]; then ( cd "$q" && pwd ); return 0; fi
+  for d in $TASK_CODE_DIRS; do
+    if [ -d "$d/$q" ]; then ( cd "$d/$q" && pwd ); return 0; fi
+  done
+  return 1
+}
+
+if [ -n "$dir_override" ]; then
+  wt="$(resolve_dir "$dir_override" || true)"
+  if [ -z "$wt" ]; then
+    echo "scratch: directory '$dir_override' not found (as a path or under TASK_CODE_DIRS)." >&2
+    echo "  searched direct children of: $TASK_CODE_DIRS" >&2
+    near=$(for d in $TASK_CODE_DIRS; do
+             for m in "$d/$dir_override"*; do
+               if [ -d "$m" ]; then basename "$m"; fi
+             done
+           done | sort -u | head -8) || true
+    [ -n "$near" ] && { echo "  close matches:" >&2; printf '    %s\n' $near >&2; }
+    exit 1
+  fi
+elif $make_wt; then
+  if [ -z "$REPO_ROOT" ]; then
+    echo "scratch: --wt needs a repo. cd into one, or set TASK_REPO_ROOT." >&2
+    exit 1
+  fi
+  repo_name=$(basename "$REPO_ROOT")
+  wt="$WORKTREE_DIR/$repo_name/scratch-$name"
+  if [ "$dry_run" = 0 ]; then
+    mkdir -p "$WORKTREE_DIR/$repo_name"
+    if [ ! -d "$wt" ]; then
+      git -C "$REPO_ROOT" fetch --quiet origin || true
+      git -C "$REPO_ROOT" worktree add "$wt" -b "scratch/$name" "$BASE_BRANCH"
+    fi
+  fi
+else
+  if [ -z "$REPO_ROOT" ]; then
+    echo "scratch: not in a repo and no --dir given. cd into a repo, pass --dir NAME|PATH, or set TASK_REPO_ROOT." >&2
+    exit 1
+  fi
+  wt="$REPO_ROOT"
+fi
+
+# ---- dry run? show the plan and stop ----------------------------------------
+if [ "$dry_run" = 1 ]; then
+  cat <<EOF
+scratch (dry run) — nothing was created:
+  name      : $name
+  session   : $sess
+  dir       : $wt
+  worktree  : $($make_wt && echo "yes (branch scratch/$name)" || echo "no — runs in the dir above")
+  port      : $port  ->  http://localhost:$port
+  desc      : ${desc:-(none)}
+EOF
+  exit 0
+fi
+
+# ---- record env (no TASK.md; description goes to CC's launch prompt) ---------
+# Only write .task-env inside the managed worktree area (task-status scans there,
+# scratch-done removes the whole worktree). For an in-repo or --dir run, writing
+# it would drop an untracked file into a real repo that nothing reaps — so skip.
+case "$wt" in
+  "$WORKTREE_DIR"/*)
+    cat > "$wt/.task-env" <<EOF
+SESSION=$sess
+SCRATCH=$name
+PORT=$port
+URL=http://localhost:$port
+WORKTREE=$wt
+EOF
+    ;;
+esac
+
+# ---- launch the scratch tmuxinator layout -----------------------------------
+TASK_WT="$wt" TASK_PORT="$port" TASK_DEV_CMD="$DEV_CMD" \
+TASK_SCRATCH="$name" TASK_GUIDANCE="$desc" \
+  tmuxinator start scratch -n "$sess" --suppress-tmux-version-warning 2>/dev/null || {
+    echo "scratch: tmuxinator failed to start" >&2
+    exit 1
+  }
+
+if [ -n "${TMUX:-}" ]; then
+  tmux switch-client -t "$sess"
+fi
+
+echo "▸ $sess ready  |  dir $wt  |  http://localhost:$port"

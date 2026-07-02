@@ -1,0 +1,55 @@
+# ~/.tmux.conf additions for the parallel-task workflow
+# ---------------------------------------------------------------------------
+
+# --- session switching -----------------------------------------------------
+# Ctrl-b s already opens the session tree by default; make it sort by name
+# and preview so your task list is readable.
+bind s choose-tree -Zs -O name
+
+# quick next/prev session with Ctrl-b Tab / Ctrl-b Shift-Tab
+bind Tab   switch-client -n
+bind BTab  switch-client -p
+
+# --- pane navigation without the prefix -------------------------------------
+# Alt+arrow to move between panes (no Ctrl-b needed) — handy in the 4-pane grid
+bind -n M-Left  select-pane -L
+bind -n M-Right select-pane -R
+bind -n M-Up    select-pane -U
+bind -n M-Down  select-pane -D
+
+# --- visibility of activity across sessions --------------------------------
+# highlight sessions/windows with activity in the status line, so a parked
+# task that produced output (e.g. CC finished) is visibly flagged.
+setw -g monitor-activity on
+set  -g visual-activity off        # flag only, don't steal focus with a message
+set  -g status-interval 5
+
+# put the session name prominently on the left; it's your "which task am I in"
+set -g status-left-length 30
+set -g status-left "#[bold] #S #[default]| "
+
+# --- terminal title bar ----------------------------------------------------
+# Drive iTerm2's tab/window title with the session name (<repo>-<TICKET>, e.g.
+# coachrail-ci-SB-793) instead of the default job name ("tmux"). set-titles must
+# be on for tmux to set the outer title at all; the title updates when you switch
+# sessions. Append " #{pane_current_command}" if you also want the active app.
+set -g set-titles on
+set -g set-titles-string "#S"
+
+# --- layout ----------------------------------------------------------------
+# main-vertical puts Claude on the left at `main-pane-width`. The tmux default
+# is a fixed 80 columns, which collapses the right column when the window isn't
+# full screen. A percentage keeps the right panes proportional at any size.
+# Left = this %, right column = the rest. Lower it to give the right MORE room.
+set -g main-pane-width 67%
+
+# --- misc quality of life ---------------------------------------------------
+set -g mouse on                    # click panes/sessions, scroll naturally
+# Toggle mouse capture with prefix + m. tmux's mouse mode intercepts clicks, so the
+# terminal can't open URLs. Flip it OFF (prefix m), ⌘-click the link (Terminal.app
+# opens URLs on ⌘-click), then flip it back ON for pane-select + scroll.
+bind m set -g mouse \; display "mouse: #{?mouse,on,off}"
+set -g base-index 1                # windows start at 1
+setw -g pane-base-index 1
+set -g history-limit 50000         # deep scrollback so re-attached CC context survives
+set -sg escape-time 0              # snappier prefix

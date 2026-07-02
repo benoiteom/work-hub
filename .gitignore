@@ -1,0 +1,6 @@
+# runtime artifact written into worktrees, never source
+.task-env
+# macOS
+.DS_Store
+# editor/OS cruft
+*.swp

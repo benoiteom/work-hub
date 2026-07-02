@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+#
+# task-start [--repo NAME|PATH] [--dry-run] TICKET [optional guidance...]
+#
+#   Spawn a fully-wired tmux task session from a Jira ticket:
+#     - creates a sibling git worktree on a ticket-named branch
+#     - builds a 4-pane tmuxinator layout (cc / server / ticket-ref / git)
+#     - launches Claude Code in auto mode; CC fetches the ticket via the
+#       Atlassian MCP (+ any optional guidance you pass) and starts
+#     - switches you to the session (or attaches if you're outside tmux)
+#
+#   --repo lets you fire it from ANYWHERE: pass a repo NAME (matched as a direct
+#   child of the dirs in TASK_CODE_DIRS) or a PATH. Without it, the repo is the
+#   one your shell is currently in. --dry-run prints the plan and creates nothing.
+#
+#   Example:
+#     task-start CHARTERUP-1234
+#     task-start SB-1234 --repo coachrail-ci
+#     task-start SB-1234 --repo coachrail-ci "backend first; widget shares the schema"
+#
+set -euo pipefail
+
+# ---- config -----------------------------------------------------------------
+WORKTREE_DIR="${TASK_WORKTREE_DIR:-$HOME/code/worktrees}"
+BASE_BRANCH="${TASK_BASE_BRANCH:-origin/main}"
+DEV_CMD="${TASK_DEV_CMD:-npm run start}"               # how servers start
+# Where --repo looks up a repo passed by NAME: these dirs are searched in order
+# and only their direct children are checked. Override with TASK_CODE_DIRS.
+TASK_CODE_DIRS="${TASK_CODE_DIRS:-$HOME/Desktop/cup $HOME/code $HOME/src $HOME}"
+# Ticket is fetched by Claude Code itself via the Atlassian MCP — no creds
+# needed here. Set JIRA_SITE if your site isn't charterup.atlassian.net.
+# -----------------------------------------------------------------------------
+
+# ---- parse args -------------------------------------------------------------
+# --repo may appear anywhere; the first bare word is the ticket, the rest is
+# guidance for Claude. No arrays, so this stays portable to macOS's bash 3.2.
+repo_opt=""
+ticket=""
+guidance=""
+dry_run=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --repo|-r) shift; [ $# -gt 0 ] || { echo "task-start: --repo needs a value (a repo name or path)" >&2; exit 1; }
+               repo_opt="$1" ;;
+    --repo=*)  repo_opt="${1#--repo=}" ;;
+    -r=*)      repo_opt="${1#-r=}" ;;
+    --dry-run) dry_run=1 ;;
+    --)        shift
+               while [ $# -gt 0 ]; do
+                 if [ -z "$ticket" ]; then ticket="$1"; else guidance="${guidance:+$guidance }$1"; fi; shift
+               done; break ;;
+    -*)        echo "task-start: unknown option '$1'" >&2; exit 1 ;;
+    *)         if [ -z "$ticket" ]; then ticket="$1"; else guidance="${guidance:+$guidance }$1"; fi ;;
+  esac
+  shift
+done
+[ -n "$ticket" ] || { echo "usage: task-start [--repo NAME|PATH] [--dry-run] TICKET [guidance...]" >&2; exit 1; }
+
+# ---- resolve the repo root --------------------------------------------------
+# Priority: --repo (a name looked up in TASK_CODE_DIRS, or a path) > TASK_REPO_ROOT
+# > the repo your shell is in. In every case we return the FIRST entry of
+# `git worktree list` (always the primary working tree), so pointing at — or
+# standing in — a linked worktree still yields the MAIN repo, never a misnamed one.
+resolve_repo() {           # $1 = name or path; prints the primary worktree root
+  local q="$1" d
+  if git -C "$q" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    git -C "$q" worktree list --porcelain | awk '/^worktree /{print substr($0,10); exit}'; return 0
+  fi
+  for d in $TASK_CODE_DIRS; do
+    if git -C "$d/$q" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+      git -C "$d/$q" worktree list --porcelain | awk '/^worktree /{print substr($0,10); exit}'; return 0
+    fi
+  done
+  return 1
+}
+
+if [ -n "$repo_opt" ]; then
+  REPO_ROOT="$(resolve_repo "$repo_opt" || true)"
+  if [ -z "$REPO_ROOT" ]; then
+    echo "task-start: no git repo named '$repo_opt' found." >&2
+    echo "  searched direct children of: $TASK_CODE_DIRS" >&2
+    # Suggest name-prefix matches. Use `if` (not `[ -e ] && …`) so the loop body
+    # always exits 0 — otherwise the non-matching search dirs make the whole
+    # assignment fail and set -e aborts before we print anything. `|| true`
+    # additionally guards against SIGPIPE from head closing the pipe early.
+    near=$(for d in $TASK_CODE_DIRS; do
+             for m in "$d/$repo_opt"*; do
+               if [ -e "$m" ]; then basename "$m"; fi
+             done
+           done | sort -u | head -8) || true
+    [ -n "$near" ] && { echo "  close matches:" >&2; printf '    %s\n' $near >&2; }
+    exit 1
+  fi
+elif [ -n "${TASK_REPO_ROOT:-}" ]; then
+  REPO_ROOT="$TASK_REPO_ROOT"
+elif git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  REPO_ROOT="$(git worktree list --porcelain | awk '/^worktree /{print substr($0,10); exit}')"
+else
+  echo "task-start: not inside a git repo and no --repo given." >&2
+  echo "  run it from inside a repo, pass --repo NAME (looked up in TASK_CODE_DIRS)," >&2
+  echo "  or set TASK_REPO_ROOT." >&2
+  exit 1
+fi
+REPO_NAME=$(basename "$REPO_ROOT")
+
+# Normalize the ticket to uppercase (SB-793) so the branch, worktree dir, and
+# session name all match your uppercase Jira convention regardless of how you
+# type it — `task-start sb-793` still produces the branch SB-793.
+ticket_uc=$(echo "$ticket" | tr '[:lower:]' '[:upper:]')
+sess="$REPO_NAME-$ticket_uc"                           # tmux session name, repo-scoped
+wt="$WORKTREE_DIR/$REPO_NAME/$ticket_uc"               # worktree dir matches the branch name
+
+# deterministic port from the ticket number, offset per-repo so the same
+# ticket number in different repos doesn't collide. Band 3000-3899.
+num=$(echo "$ticket" | grep -oE '[0-9]+' | head -1)
+if [ -z "$num" ]; then
+  echo "task-start: no number found in '$ticket'; use scratch for ticketless work" >&2
+  exit 1
+fi
+repo_off=$(( $(echo "$REPO_NAME" | cksum | cut -d' ' -f1) % 9 * 100 ))
+port=$(( 3000 + (num + repo_off) % 900 ))
+
+# ---- dry run? show the plan and stop ----------------------------------------
+if [ "$dry_run" = 1 ]; then
+  cat <<EOF
+task-start (dry run) — nothing was created:
+  repo      : $REPO_NAME  ($REPO_ROOT)
+  ticket    : $ticket_uc
+  branch    : $ticket_uc  (off $BASE_BRANCH)
+  worktree  : $wt
+  session   : $sess
+  port      : $port  ->  http://localhost:$port
+  guidance  : ${guidance:-(none)}
+EOF
+  exit 0
+fi
+
+# ---- already running? just go there -----------------------------------------
+if tmux has-session -t "$sess" 2>/dev/null; then
+  echo "Session $sess already exists — switching to it."
+  if [ -n "${TMUX:-}" ]; then tmux switch-client -t "$sess"; else tmux attach -t "$sess"; fi
+  exit 0
+fi
+
+# ---- worktree ---------------------------------------------------------------
+mkdir -p "$WORKTREE_DIR/$REPO_NAME"
+if [ ! -d "$wt" ]; then
+  echo "Creating worktree $wt on branch $ticket_uc ..."
+  git -C "$REPO_ROOT" fetch --quiet origin || true
+  git -C "$REPO_ROOT" worktree add "$wt" -b "$ticket_uc" "$BASE_BRANCH"
+fi
+
+# ---- record env for the panes / other tooling -------------------------------
+# CC fetches the ticket itself via the Atlassian MCP; nothing is written to disk.
+cat > "$wt/.task-env" <<EOF
+SESSION=$sess
+TICKET=$ticket_uc
+PORT=$port
+URL=http://localhost:$port
+WORKTREE=$wt
+EOF
+
+# ---- launch the tmuxinator layout -------------------------------------------
+# CC is told the ticket (+ site) to fetch and any optional guidance from you.
+TASK_WT="$wt" TASK_PORT="$port" TASK_DEV_CMD="$DEV_CMD" \
+TASK_TICKET="$ticket_uc" TASK_JIRA_SITE="${JIRA_SITE:-charterup.atlassian.net}" \
+TASK_GUIDANCE="$guidance" \
+  tmuxinator start task -n "$sess" --suppress-tmux-version-warning 2>/dev/null || {
+    echo "task-start: tmuxinator failed to start" >&2
+    exit 1
+  }
+
+# tmuxinator attaches by default when run outside tmux; if we're already
+# inside tmux it starts detached, so switch to it.
+if [ -n "${TMUX:-}" ]; then
+  tmux switch-client -t "$sess"
+fi
+
+echo "▸ $sess ready  |  worktree $wt  |  http://localhost:$port"

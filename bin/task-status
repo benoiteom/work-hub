@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+#
+# task-status
+#
+#   One-screen overview of every live task/scratch session:
+#   name, its port, whether the server is actually listening, and the URL.
+#
+set -euo pipefail
+
+WORKTREE_DIR="${TASK_WORKTREE_DIR:-$HOME/code/worktrees}"
+
+sessions=$(tmux ls -F '#{session_name}' 2>/dev/null || true)
+if [ -z "$sessions" ]; then
+  echo "No live sessions."
+  exit 0
+fi
+
+# build a session -> port lookup by scanning every .task-env, regardless of
+# which repo namespace (or --dir location) it lives in.
+declare -A PORT_OF
+while IFS= read -r env; do
+  [ -f "$env" ] || continue
+  s=$(grep '^SESSION=' "$env" | cut -d= -f2)
+  p=$(grep '^PORT=' "$env" | cut -d= -f2)
+  [ -n "$s" ] && PORT_OF["$s"]="$p"
+done < <(find "$WORKTREE_DIR" -maxdepth 3 -name '.task-env' 2>/dev/null)
+
+printf '%-28s %-6s %-8s %s\n' "SESSION" "PORT" "SERVER" "URL"
+printf '%-28s %-6s %-8s %s\n' "-------" "----" "------" "---"
+
+while IFS= read -r s; do
+  port="${PORT_OF[$s]:-?}"
+
+  if [ "$port" != "?" ] && lsof -ti "tcp:$port" >/dev/null 2>&1; then
+    status="UP"
+  else
+    status="down"
+  fi
+
+  url="http://localhost:$port"
+  [ "$port" = "?" ] && url="-"
+  printf '%-28s %-6s %-8s %s\n' "$s" "$port" "$status" "$url"
+done <<< "$sessions"

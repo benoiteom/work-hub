@@ -1,0 +1,31 @@
+# ~/.config/tmuxinator/scratch.yml
+#
+# Scratch / investigation layout. Invoked by scratch as:
+#   TASK_WT=... TASK_PORT=... TASK_SCRATCH=... TASK_GUIDANCE=...
+#   tmuxinator start scratch -n SESSION
+#
+# Simpler than task.yml: 3 panes. No ticket, no files — your description
+# (if any) is passed straight to CC's launch prompt.
+#   pane 1 (left, large) : Claude Code, auto mode, starts from your description
+#   pane 2 (right top)   : dev server (only useful if the scratch has one)
+#   pane 3 (right bottom): free shell
+#
+# Pane commands are single-quoted for the same reason as task.yml: an unquoted
+# ": " in a YAML scalar is parsed as a map and truncates the command.
+
+name: scratch
+root: <%= ENV['TASK_WT'] %>
+
+on_project_start: <%= ENV['TMUX'] ? 'true' : '' %>
+
+windows:
+  - main:
+      layout: main-vertical
+      panes:
+        # pane 1 — Claude Code, auto mode. Starts from your description if given.
+        # gsub() escapes any " (for the shell) and ' (for YAML) in your description.
+        - 'claude --permission-mode auto "<%= (ENV['TASK_GUIDANCE'].to_s.empty? ? "Scratch session #{ENV['TASK_SCRATCH']}. Ask me what I want to dig into." : "I'm investigating: #{ENV['TASK_GUIDANCE']}. Help me dig in.").gsub('"', '\\"').gsub("'", "''") %>"'
+        # pane 2 — dev server (harmless to start; ignore if not a web project)
+        - 'PORT=<%= ENV['TASK_PORT'] %> <%= ENV['TASK_DEV_CMD'] || 'echo no dev server for this scratch' %>'
+        # pane 3 — free shell
+        - 'clear; echo "scratch shell  |  port <%= ENV['TASK_PORT'] %>"'

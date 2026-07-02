@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+#
+# task-done TICKET
+#
+#   Reclaim everything for a finished ticket — run it from ANYWHERE, including
+#   from inside the ticket's own worktree. You do NOT need to switch to main,
+#   pull, or be up to date first.
+#     - kills the tmux session (stops Claude Code + the dev server)
+#     - frees the ticket's dev-server port (also catches a hand-started server)
+#     - removes the git worktree (and the .task-env inside it)
+#     - deletes the local branch (even if it was checked out; fine if gone)
+#     - prunes stale worktree metadata
+#
+set -euo pipefail
+
+ticket="${1:?usage: task-done TICKET}"
+ticket_uc=$(printf '%s' "$ticket" | tr '[:lower:]' '[:upper:]')
+
+start_pwd="$PWD"
+
+# ---- locate the MAIN repo, never a linked worktree --------------------------
+# The old bug: `git rev-parse --show-toplevel` from inside the worktree returns
+# the WORKTREE path, so REPO_NAME became the ticket ("sb-793") and every derived
+# name/path was wrong (session not killed, worktree never found, branch delete
+# aimed at the wrong repo). The first entry of `git worktree list` is always the
+# primary working tree, so this resolves the real repo from inside any worktree.
+if [ -n "${TASK_REPO_ROOT:-}" ]; then
+  REPO_ROOT="$TASK_REPO_ROOT"
+elif git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  REPO_ROOT=$(git worktree list --porcelain | awk '/^worktree /{print substr($0,10); exit}')
+else
+  echo "task-done: not inside a git repo. cd into the repo, or set TASK_REPO_ROOT." >&2
+  exit 1
+fi
+REPO_NAME=$(basename "$REPO_ROOT")
+WORKTREE_DIR="${TASK_WORKTREE_DIR:-$HOME/code/worktrees}"
+sess="$REPO_NAME-$ticket_uc"
+
+# ---- find the ticket's worktree ---------------------------------------------
+# Prefer git's own record (match by branch — correct even if the path differs);
+# fall back to the conventional path (covers a worktree left on a stale/other
+# branch, e.g. after the ticket branch was already deleted).
+wt=$(git -C "$REPO_ROOT" worktree list --porcelain 2>/dev/null \
+  | awk -v b="refs/heads/$ticket_uc" '
+      /^worktree /{p=substr($0,10)}
+      $0=="branch "b{print p; exit}')
+[ -z "$wt" ] && wt="$WORKTREE_DIR/$REPO_NAME/$ticket_uc"
+
+# ---- recover the dev-server port --------------------------------------------
+# Read it from .task-env if present, else recompute it with the exact same
+# formula task-start uses so we can free it regardless.
+port=""
+[ -f "$wt/.task-env" ] && port=$(sed -n 's/^PORT=//p' "$wt/.task-env" | head -1)
+if [ -z "$port" ]; then
+  num=$(printf '%s' "$ticket" | grep -oE '[0-9]+' | head -1)
+  if [ -n "$num" ]; then
+    repo_off=$(( $(printf '%s' "$REPO_NAME" | cksum | cut -d' ' -f1) % 9 * 100 ))
+    port=$(( 3000 + (num + repo_off) % 900 ))
+  fi
+fi
+
+# ---- step out of the worktree before we delete it ---------------------------
+cd "$REPO_ROOT"
+
+# ---- kill the tmux session (stops CC + the dev server it launched) ----------
+if tmux has-session -t "$sess" 2>/dev/null; then
+  tmux kill-session -t "$sess"
+  echo "Killed session $sess (CC + dev server stopped)."
+fi
+
+# ---- free the port ----------------------------------------------------------
+# Belt-and-suspenders: a server started by hand (outside the pane) outlives the
+# session. This is the "kill the server on the port we assigned" behavior.
+if [ -n "$port" ]; then
+  pids=$(lsof -ti "tcp:$port" 2>/dev/null || true)
+  if [ -n "$pids" ]; then
+    kill $pids 2>/dev/null || true
+    sleep 1
+    still=$(lsof -ti "tcp:$port" 2>/dev/null || true)
+    [ -n "$still" ] && { kill -9 $still 2>/dev/null || true; }
+    echo "Freed port $port (was $(echo "$pids" | tr '\n' ' ' | sed 's/ $//'))."
+  fi
+fi
+
+# ---- remove the worktree (takes its .task-env with it) ----------------------
+if [ -d "$wt" ]; then
+  git -C "$REPO_ROOT" worktree remove "$wt" --force 2>/dev/null || true
+  # If git wouldn't remove it (e.g. it wasn't a registered worktree), delete the
+  # directory so no .task-env is left behind.
+  [ -d "$wt" ] && rm -rf "$wt"
+  echo "Removed worktree $wt."
+fi
+git -C "$REPO_ROOT" worktree prune 2>/dev/null || true
+
+# ---- delete the local branch ------------------------------------------------
+# After worktree removal the branch is no longer checked out, so -D succeeds.
+# It's often already gone (the merge deleted it) — that's expected, not an error.
+if git -C "$REPO_ROOT" show-ref --verify --quiet "refs/heads/$ticket_uc"; then
+  git -C "$REPO_ROOT" branch -D "$ticket_uc" >/dev/null && echo "Deleted branch $ticket_uc."
+else
+  echo "Local branch $ticket_uc already gone."
+fi
+
+echo "✓ $ticket_uc torn down."
+
+# If you ran this from inside the worktree we just deleted, your shell is now in
+# a directory that no longer exists — hop back to the repo.
+case "$start_pwd" in
+  "$wt"|"$wt"/*) echo "  (you were inside the worktree — run: cd \"$REPO_ROOT\")" ;;
+esac

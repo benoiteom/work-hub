@@ -1,0 +1,46 @@
+# ~/.config/tmuxinator/task.yml
+#
+# Ticketed task layout. Invoked by task-start as:
+#   TASK_WT=... TASK_PORT=... TASK_TICKET=... TASK_JIRA_SITE=... TASK_GUIDANCE=...
+#   tmuxinator start task -n SESSION
+#
+# 4 panes in one window (main-vertical: one big left pane, stacked right).
+# With pane-base-index 1 (see tmux.conf), panes are numbered 1-4:
+#   pane 1 (left, large) : Claude Code, auto mode — fetches the ticket via MCP, begins
+#   pane 2 (right top)   : npm install, then dev server on the deterministic port
+#   pane 3 (right mid)   : ticket reference (link) for a quick glance
+#   pane 4 (right bottom): git / gh / scratch shell, prints the URL
+#
+# IMPORTANT: every pane command is wrapped in YAML single quotes. These commands
+# contain ": " (colon-space, e.g. "ticket: ", "review: "). In an *unquoted* YAML
+# scalar, ": " is the key/value separator, so YAML silently parses the command as
+# a map and drops everything before the colon — the pane then sits at a zsh
+# `dquote>` prompt with a dangling quote. Single-quoting keeps them literal.
+
+name: task
+root: <%= ENV['TASK_WT'] %>
+
+# don't let tmuxinator attach when we're already inside tmux;
+# task-start handles switch-client itself.
+on_project_start: <%= ENV['TMUX'] ? 'true' : '' %>
+
+windows:
+  - main:
+      layout: main-vertical
+      panes:
+        # pane 1 — Claude Code, auto mode. Fetches the ticket via the Atlassian
+        # MCP and starts working. Optional guidance from you is appended.
+        # gsub() escapes any " (for the shell) and ' (for YAML) in your guidance.
+        - 'claude --permission-mode auto "<%= ("Fetch Jira ticket #{ENV['TASK_TICKET']} from #{ENV['TASK_JIRA_SITE']} via the Atlassian MCP and read it for context." + (ENV['TASK_GUIDANCE'].to_s.empty? ? "" : " Note from me: #{ENV['TASK_GUIDANCE']}.") + " Then give me a one-paragraph plan and the files you expect to touch, and proceed.").gsub('"', '\\"').gsub("'", "''") %>"'
+        # pane 2 — install deps first, then dev server on the deterministic port.
+        # The PORT= prefix is what puts vue-cli on this task's port instead of 8080.
+        - 'npm install && PORT=<%= ENV['TASK_PORT'] %> <%= ENV['TASK_DEV_CMD'] || 'npm run start' %>'
+        # pane 3 — ticket reference, visible on attach. It only shows 2 lines, so
+        # shortly after start it grows the dev-server pane (index 2, directly above)
+        # DOWN by 8 rows — pulling those rows out of this pane so the dev-server log
+        # gets the space while the git shell below is untouched. This pane stays ~10
+        # rows, usable as a shell. The `sleep` lets tmuxinator finish applying
+        # main-vertical first, else the layout resets it.
+        - 'clear; echo "ticket: <%= ENV['TASK_TICKET'] %>"; echo "https://<%= ENV['TASK_JIRA_SITE'] %>/browse/<%= ENV['TASK_TICKET'] %>"; (sleep 2; W=$(tmux display -p -t "$TMUX_PANE" "#{window_id}"); tmux resize-pane -t "$W.2" -D 8) >/dev/null 2>&1 &'
+        # pane 4 — git / gh scratch shell
+        - 'clear; echo "port <%= ENV['TASK_PORT'] %>  |  http://localhost:<%= ENV['TASK_PORT'] %>"; echo "review: code -n . ; git add -p ; git commit ; git push -u origin \$(git branch --show-current) ; gh pr create --fill --web"'
