@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+#
+# task-focus [SESSION] [BUNDLE_ID]
+#
+#   Click handler for the Claude Code notification hooks. terminal-notifier's
+#   -execute stores this command in the banner and runs it when you click the
+#   notification (or its "Show" button) — so clicking a banner brings you to the
+#   window that raised it:
+#
+#     1. If SESSION is a live tmux session, switch the attached tmux client(s)
+#        to it — so clicking the banner for coachrail-ci-SB-793 lands you in that
+#        session even if you were parked in another.
+#     2. Activate BUNDLE_ID — the host app captured when the banner fired
+#        (Terminal/iTerm for a tmux session; Cursor/VSCode when CC runs in an
+#        editor's integrated terminal) — so its window comes to the front.
+#
+#   Both args are optional and every step is best-effort: a torn-down session or
+#   an unknown bundle just skips that step, never an error.
+#
+#   You never run this by hand. The notification's -execute does, with SESSION
+#   and BUNDLE baked in at fire time (see claude-hooks/settings.json).
+#
+set -u
+
+# macOS relaunches terminal-notifier (and therefore this handler) with a minimal
+# login PATH — /usr/bin:/bin:/usr/sbin:/sbin — so tmux (Homebrew) and our own bin
+# aren't found unless we put them back. osascript already lives in /usr/bin.
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/bin:$PATH"
+
+sess="${1:-}"
+bundle="${2:-}"
+
+# 1. tmux: switch every attached client to the session (usually just one).
+#    has-session guards it so a finished task is a no-op, not an error.
+if [ -n "$sess" ] && command -v tmux >/dev/null 2>&1 && tmux has-session -t "$sess" 2>/dev/null; then
+  clients="$(tmux list-clients -F '#{client_name}' 2>/dev/null || true)"
+  if [ -n "$clients" ]; then
+    printf '%s\n' "$clients" | while IFS= read -r c; do
+      [ -n "$c" ] || continue
+      tmux switch-client -c "$c" -t "$sess" 2>/dev/null || true
+    done
+  else
+    tmux switch-client -t "$sess" 2>/dev/null || true
+  fi
+fi
+
+# 2. bring the host app to the front. `activate` (not `open -b`) so we never
+#    spawn a stray empty window; addressing by bundle id works for any app.
+if [ -n "$bundle" ]; then
+  osascript -e "tell application id \"$bundle\" to activate" >/dev/null 2>&1 || true
+fi
+
+exit 0

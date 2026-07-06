@@ -18,7 +18,7 @@ echo
 
 # 1. bin scripts
 mkdir -p "$PREFIX"
-for f in task-start task-done scratch scratch-done task-status; do
+for f in task-start task-done scratch scratch-done task-status task-focus; do
   chmod +x "$HERE/bin/$f"
   ln -sf "$HERE/bin/$f" "$PREFIX/$f"
   echo "  linked $PREFIX/$f"

@@ -1,6 +1,6 @@
 {
   "//": "Place at ~/.claude/settings.json (global) OR .claude/settings.json in the repo.",
-  "//_notes": "Requires: brew install terminal-notifier. Hook event names occasionally change across Claude Code versions — verify against `claude` docs / `/hooks` if a banner doesn't fire.",
+  "//_notes": "Requires: brew install terminal-notifier. The -execute action makes clicking the banner (or its 'Show' button) run task-focus, which switches tmux to the session that fired it and brings the host app (Terminal/iTerm/Cursor) forward. task-focus is captured by absolute path at fire time because macOS relaunches terminal-notifier with a minimal PATH on click. Hook event names occasionally change across Claude Code versions — verify against `/hooks` if a banner doesn't fire.",
 
   "hooks": {
     "Notification": [
@@ -8,7 +8,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "terminal-notifier -title \"CC needs you: $(basename \"$PWD\")\" -subtitle \"$(tmux display-message -p '#S' 2>/dev/null)\" -message \"waiting for your input\" -sound Ping -group \"cc-$(basename \"$PWD\")\""
+            "command": "d=\"$(basename \"$PWD\")\"; s=\"$(tmux display-message -p '#S' 2>/dev/null)\"; b=\"${__CFBundleIdentifier:-}\"; f=\"$(command -v task-focus 2>/dev/null)\"; [ -n \"$f\" ] || f=\"$HOME/.local/bin/task-focus\"; terminal-notifier -title \"CC needs you: $d\" -subtitle \"$s\" -message \"waiting for your input\" -sound Ping -group \"cc-$d\" -execute \"'$f' '$s' '$b'\""
           }
         ]
       }
@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "terminal-notifier -title \"CC done: $(basename \"$PWD\")\" -subtitle \"$(tmux display-message -p '#S' 2>/dev/null)\" -message \"turn complete\" -sound Glass -group \"cc-$(basename \"$PWD\")\""
+            "command": "d=\"$(basename \"$PWD\")\"; s=\"$(tmux display-message -p '#S' 2>/dev/null)\"; b=\"${__CFBundleIdentifier:-}\"; f=\"$(command -v task-focus 2>/dev/null)\"; [ -n \"$f\" ] || f=\"$HOME/.local/bin/task-focus\"; terminal-notifier -title \"CC done: $d\" -subtitle \"$s\" -message \"turn complete\" -sound Glass -group \"cc-$d\" -execute \"'$f' '$s' '$b'\""
           }
         ]
       }

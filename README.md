@@ -17,7 +17,10 @@ losing your place when an on-call ping pulls you away.
   itself via the Atlassian MCP (no files written to disk), plus any guidance you
   pass at spawn.
 - **Parking = switching away.** Sessions persist; notification hooks fire native
-  macOS banners titled with the ticket when CC needs you or finishes.
+  macOS banners titled with the ticket when CC needs you or finishes. **Click a
+  banner (or its "Show" button) to jump to the session that raised it** — it
+  switches tmux to that session and brings the host app (Terminal / iTerm /
+  Cursor) forward, so you land where the work is regardless of where you were.
 
 ## Commands
 
@@ -116,6 +119,14 @@ terminal-notifier gh`, Claude Code hooks, the Atlassian MCP connection, config e
   if it errors on launch, check `claude --help` for the current spelling.
 - **Hook event names.** `Notification` / `Stop` are the current shape; confirm via
   Claude Code's `/hooks` if a banner doesn't fire.
+- **Click-to-focus.** The banners' click action runs `bin/task-focus` (installed
+  alongside the other scripts). It's referenced by absolute path because macOS
+  relaunches terminal-notifier with a minimal PATH on click. For the "Show" button
+  to appear, terminal-notifier's alert style must be **Alerts** (not Banners) in
+  System Settings ▸ Notifications ▸ terminal-notifier — but clicking the banner
+  body works either way. Inside tmux, `task-focus` activates whichever app started
+  the tmux server (via `$__CFBundleIdentifier`); if you attach from a *different*
+  terminal than the one that launched the server, set that app explicitly.
 - **Atlassian MCP must be connected** in Claude Code, or CC can't fetch the ticket
   and will start with only the ticket number (and any guidance you passed). The
   launch prompt names the site from `JIRA_SITE`; make sure it matches the site your
