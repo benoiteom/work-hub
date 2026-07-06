@@ -8,7 +8,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=\"$(basename \"$PWD\")\"; s=\"$(tmux display-message -p '#S' 2>/dev/null)\"; b=\"${__CFBundleIdentifier:-}\"; f=\"$(command -v task-focus 2>/dev/null)\"; [ -n \"$f\" ] || f=\"$HOME/.local/bin/task-focus\"; terminal-notifier -title \"CC needs you: $d\" -subtitle \"$s\" -message \"waiting for your input\" -sound Ping -group \"cc-$d\" -execute \"'$f' '$s' '$b'\""
+            "command": "d=\"$(basename \"$PWD\")\"; s=\"$(tmux display-message -p '#S' 2>/dev/null)\"; b=\"${TASK_TERM_BUNDLE:-${__CFBundleIdentifier:-}}\"; f=\"$(command -v task-focus 2>/dev/null)\"; [ -n \"$f\" ] || f=\"$HOME/.local/bin/task-focus\"; terminal-notifier -title \"CC needs you: $d\" -subtitle \"$s\" -message \"waiting for your input\" -sound Ping -group \"cc-$d\" -execute \"'$f' '$s' '$b'\""
           }
         ]
       }
@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=\"$(basename \"$PWD\")\"; s=\"$(tmux display-message -p '#S' 2>/dev/null)\"; b=\"${__CFBundleIdentifier:-}\"; f=\"$(command -v task-focus 2>/dev/null)\"; [ -n \"$f\" ] || f=\"$HOME/.local/bin/task-focus\"; terminal-notifier -title \"CC done: $d\" -subtitle \"$s\" -message \"turn complete\" -sound Glass -group \"cc-$d\" -execute \"'$f' '$s' '$b'\""
+            "command": "d=\"$(basename \"$PWD\")\"; s=\"$(tmux display-message -p '#S' 2>/dev/null)\"; b=\"${TASK_TERM_BUNDLE:-${__CFBundleIdentifier:-}}\"; f=\"$(command -v task-focus 2>/dev/null)\"; [ -n \"$f\" ] || f=\"$HOME/.local/bin/task-focus\"; terminal-notifier -title \"CC done: $d\" -subtitle \"$s\" -message \"turn complete\" -sound Glass -group \"cc-$d\" -execute \"'$f' '$s' '$b'\""
           }
         ]
       }

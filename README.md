@@ -110,6 +110,7 @@ terminal-notifier gh`, Claude Code hooks, the Atlassian MCP connection, config e
 | `TASK_BASE_BRANCH` | `origin/main` | branch new work forks from |
 | `TASK_DEV_CMD` | `npm run start` | how a dev server starts |
 | `JIRA_SITE` | `charterup.atlassian.net` | site CC is told to fetch the ticket from |
+| `TASK_TERM_BUNDLE` | `$__CFBundleIdentifier` (auto) | bundle id the banner click activates; set it (e.g. `com.googlecode.iterm2`) if you attach from a different terminal than the one that launched the tmux server |
 
 ## Things to verify against your setup
 
